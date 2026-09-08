@@ -14,6 +14,8 @@
  *  Ported from SmartThings to Hubitat by Brian Ujvary
  *
  *  Change Log:
+ *    09/08/2026 v1.17 - Added option to disable battery refresh schedule
+ *    07/13/2026 v1.16 - Changed battery refresh schedule to every 6 hours to prevent battery drain
  *    07/06/2026 v1.15 - Reverted changes in made in v1.14
  *                     - Renamed Invert Level/Percentage to Invert Position and reworked logic
  *                     - Added check for Yooksmart D10110 shade in setLevel to workaround firmware
@@ -70,7 +72,7 @@ metadata {
 		fingerprint manufacturer: "IKEA of Sweden", model: "KADRILJ roller blind", deviceJoinName: "IKEA Window Treatment" // raw description 01 0104 0202 00 09 0000 0001 0003 0004 0005 0020 0102 1000 FC7C 02 0019 1000 //IKEA KADRILJ Blinds
 		fingerprint manufacturer: "IKEA of Sweden", model: "FYRTUR block-out roller blind", deviceJoinName: "IKEA Window Treatment" // raw description 01 0104 0202 01 09 0000 0001 0003 0004 0005 0020 0102 1000 FC7C 02 0019 1000 //IKEA FYRTUR Blinds
 
-		// Yookee yooksmart
+		// Yookee Yooksmart Yoolax
 		fingerprint inClusters: "0000,0001,0003,0004,0005,0102", outClusters: "0019", manufacturer: "Yookee", model: "D10110", deviceJoinName: "Yookee Window Treatment"
 		fingerprint inClusters: "0000,0001,0003,0004,0005,0102", outClusters: "0019", manufacturer: "yooksmart", model: "D10110", deviceJoinName: "yooksmart Window Treatment"
 		fingerprint inClusters: "0000,0001,0003,0004,0005,0020,0102", outClusters: "0003,0019", manufacturer: "yooksmart", model: "D10110", deviceJoinName: "yooksmart Window Treatment"
@@ -79,9 +81,10 @@ metadata {
 	}
 
 	preferences {
-		input "invertPosition", "bool", title: "Invert position reporting", description: '<div><i>Some devices report the position 0..100 inverted</i></div><br>', defaultValue: false
-		input "preset", "number", title: "Preset position", description: "<div><i>Set the window shade preset position</i></div><br>", defaultValue: 50, range: "1..100", required: false, displayDuringSetup: false
-		input "debugOutput", "bool", title: "Enable debug logging?", description: '<div><i>Automatically disables after 15 minutes.</i></div><br>', defaultValue: true
+		input "invertPosition", "bool", title: "Invert position reporting", description: 'Some devices report the position 0..100 inverted', defaultValue: false
+		input "preset", "number", title: "Preset position", description: "Set the window shade preset position", defaultValue: 50, range: "1..100", required: false, displayDuringSetup: false
+		input "disableBatteryCheck", "bool", title: "Disable periodic battery level check?", description: 'Will disable the periodic battery level check', defaultValue: false
+        input "debugOutput", "bool", title: "Enable debug logging?", description: 'Automatically disables after 15 minutes', defaultValue: true
 	}
 }
 
@@ -120,17 +123,26 @@ def uninstalled() {
 
 def initialize() {
 	if (debugOutput) log.debug "initialize"
+    
+    if(disableBatteryCheck==null)
+        disableBatteryCheck=false
+    
 	unschedule()
 	if (debugOutput) runIn(900,logsOff)
-	schedule("0 0 0/1 1/1 * ? *", refreshBattery)
+    
+    if (!disableBatteryCheck)
+        schedule("0 0 0/6 * * ? *", refreshBattery) // get battery percentage every 6 hours
 }
 
 // Parse incoming device messages to generate events
 def parse(String description) {
-	if (debugOutput) log.debug "description:- ${description}"
+	if (debugOutput) log.debug "description: ${description}"
     
-	if (description?.startsWith("read attr -")) {
+	//if (description?.startsWith("read attr -")) {
+    if (description?.startsWith("read attr -")) {
 		Map descMap = zigbee.parseDescriptionAsMap(description)
+        if (debugOutput) log.debug "Parsed Map: ${descMap}"
+        
 		if (isBindingTableMessage(description)) {
 			parseBindingTableMessage(description)
 		} else if (supportsLiftPercentage() && descMap?.clusterInt == CLUSTER_WINDOW_COVERING && descMap.value) {
@@ -146,7 +158,7 @@ def parse(String description) {
 		} else if (!supportsLiftPercentage() && descMap?.clusterInt == zigbee.LEVEL_CONTROL_CLUSTER && descMap.value) {
 			def valueInt = Math.round((zigbee.convertHexToInt(descMap.value)) / 255 * 100)
 			levelEventHandler(valueInt)
-		} else if (reportsBatteryPercentage() && descMap?.clusterInt == zigbee.POWER_CONFIGURATION_CLUSTER && zigbee.convertHexToInt(descMap?.attrId) == BATTERY_PERCENTAGE_REMAINING && descMap.value) {
+		} else if (reportsBatteryPercentage() && descMap?.clusterInt == zigbee.POWER_CONFIGURATION_CLUSTER && zigbee.convertHexToInt(descMap?.attrId) == BATTERY_PERCENTAGE_REMAINING && descMap.value) { 
 			def batteryLevel = zigbee.convertHexToInt(descMap.value)
 			batteryPercentageEventHandler(batteryLevel)
 		}
